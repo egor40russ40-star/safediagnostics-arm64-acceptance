@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - '.github/workflows/arm64.yml'
+      - 'Verify-And-Run.ps1'
 permissions:
   contents: read
 concurrency:

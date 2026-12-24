@@ -9,15 +9,24 @@ $expected = @{
 foreach($n in $expected.Keys){
  if((Get-FileHash -LiteralPath (Join-Path $kit $n)).Hash -ne $expected[$n]){throw "Unexpected source hash: $n"}
 }
+Write-Host 'SOURCE_HASHES=PASS'
 $os=Get-CimInstance Win32_OperatingSystem
 $arch=[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
 if($arch -ne 'Arm64' -or $os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000 -or [int]$os.BuildNumber -gt 29999){throw 'Not a verified Windows 11 ARM64 client'}
+Write-Host "HOST_ARCH=$arch"
+Write-Host "BUILD=$($os.BuildNumber)"
+$smartReady=$false
 $work=Join-Path $env:RUNNER_TEMP 'SafeDiagnostics_dependency_7_5'
 New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null
+try {
 $setup=Join-Path $work 'smartmontools-7.5.win32-setup.exe'
-$download='https://downloads.sourceforge.net/project/smartmontools/smartmontools/7.5/smartmontools-7.5.win32-setup.exe'
+$download='https://github.com/smartmontools/smartmontools/releases/download/RELEASE_7_5/smartmontools-7.5.win32-setup.exe'
 Invoke-WebRequest -Uri $download -OutFile $setup -TimeoutSec 90
-if((Get-FileHash $setup).Hash -ne '896337FCC253220614CF8CDBD5CF2321C5AA326A37A04160A672A281E6104C70'){throw 'Unexpected official release SHA256'}
+$setupHash=(Get-FileHash $setup).Hash
+Write-Host "DEPENDENCY_SHA256=$setupHash"
+Write-Host "DEPENDENCY_BYTES=$((Get-Item $setup).Length)"
+if($setupHash -ne '896337FCC253220614CF8CDBD5CF2321C5AA326A37A04160A672A281E6104C70'){throw 'Unexpected official release SHA256'}
+Write-Host 'DEPENDENCY_INSTALLER_HASH=PASS'
 $seven=(Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
 if(-not $seven){$seven=Join-Path $env:ProgramFiles '7-Zip\7z.exe'}
 if(-not (Test-Path $seven)){throw 'Runner 7-Zip unavailable; do not install unverified software'}
@@ -42,6 +51,16 @@ $exe=Join-Path $kit 'Smart\x86\smartctl.exe'
 $ver=(& $exe --version 2>&1 | Out-String)
 $versionExit=$LASTEXITCODE
 if($versionExit -ne 0 -or $ver -notmatch 'smartctl 7\.5' -or $ver -notmatch 'i686'){throw 'x86 smartctl emulation did not execute correctly'}
+$smartReady=$true
+Write-Host 'X86_SMARTCTL_EMULATION_EXIT=0'
+} catch {
+ Write-Host ('SMART_DEPENDENCY_GATE=FAILED: '+$_.Exception.Message)
+ # Remove only verified test dependencies from this disposable checkout if incomplete.
+ foreach($n in @('x86\smartctl.exe','x64\smartctl.exe','drivedb.h','COPYING.txt')){
+  $f=Join-Path "$kit\Smart" $n
+  if(Test-Path -LiteralPath $f){Remove-Item -LiteralPath $f -Force}
+ }
+}
 Push-Location $kit
 try {
  $out=Join-Path $work 'core_console.txt'
@@ -56,13 +75,14 @@ $info=@(
  "HOST_ARCH=$arch"
  "BUILD=$($os.BuildNumber)"
  "CORE_EXIT=$coreExit"
- 'X86_SMARTCTL_EMULATION_EXIT=0'
  'PHYSICAL_ACCEPTANCE=NOT_TESTED'
 )
 $info += @($compat -split '\r?\n' | Where-Object {$_ -match '^(ARCH|OS|STATUS)='})
 $info += @($core -split '\r?\n'|Where-Object {$_ -match '^(SUMMARY_OK|DIAGNOSTICS_STATUS|SMART_MODULE_EXIT)='})
 $info += @($smart -split '\r?\n'|Where-Object {$_ -match '^(ARCH_ROUTE|SMART_SCAN_EXIT|SMART_SUMMARY_READ_OK|SMART_STATUS)='})
 $info | ForEach-Object {Write-Host $_}
-if($coreExit -ne 0 -or $compat -notmatch '(?m)^ARCH=ARM64\r?$' -or $compat -notmatch '(?m)^OS=WIN11\r?$' -or $core -notmatch 'SUMMARY_REQUIRED_FAILED=0' -or $core -notmatch 'DIAGNOSTICS_STATUS=PASS_CORE_READ_ONLY' -or $smart -notmatch 'ARCH_ROUTE=X86_EMULATION_UNVERIFIED'){throw 'ARM64 actual core/SMART route acceptance criteria not met'}
+if($coreExit -ne 0 -or $compat -notmatch '(?m)^ARCH=ARM64\r?$' -or $compat -notmatch '(?m)^OS=WIN11\r?$' -or $core -notmatch 'SUMMARY_REQUIRED_FAILED=0' -or $core -notmatch 'DIAGNOSTICS_STATUS=PASS_CORE_READ_ONLY'){throw 'ARM64 actual core acceptance criteria not met'}
 Write-Host 'ARM64_VM_CORE=PASS'
+if(-not $smartReady -or $smart -notmatch 'ARCH_ROUTE=X86_EMULATION_UNVERIFIED'){throw 'ARM64 SMART route not verified; core evidence remains separate'}
+Write-Host 'ARM64_SMART_ROUTE=PASS_X86_EMULATION_EXECUTED'
 # Public job records contain only bounded status markers, not diagnostic report contents.
