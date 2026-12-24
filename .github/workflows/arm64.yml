@@ -1,0 +1,22 @@
+name: SafeDiagnostics 1.2 - Windows 11 ARM64
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/arm64.yml'
+permissions:
+  contents: read
+concurrency:
+  group: SafeDiagnostics-ARM64-single
+  cancel-in-progress: false
+jobs:
+  read-only-smoke:
+    runs-on: windows-11-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and execute exact kit (VM only)
+        shell: pwsh
+        run: ./Verify-And-Run.ps1
